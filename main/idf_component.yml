@@ -1,0 +1,9 @@
+## IDF Component Manager Manifest File
+dependencies:
+  ## Required IDF version
+  idf:
+    version: '>=5.5.1'
+  espressif/iot_eth: ^0.1.0
+  ## ES8311 codec (I2C control + I2S data)
+  espressif/esp_codec_dev: ^1.3.4
+

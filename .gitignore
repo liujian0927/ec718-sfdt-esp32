@@ -1,0 +1,14 @@
+/tmp/
+/build/
+.vscode/
+.devcontainer/
+.DS_Store
+dependencies.lock
+/sdkconfig.old
+/sdkconfig
+/components/
+/managed_components/
+
+# 下行 PCM 抓包输出（tools/dump_downlink.py）
+/tools/dl_dump.*
+
