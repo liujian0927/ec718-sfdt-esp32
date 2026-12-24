@@ -130,12 +130,12 @@ uint8_t  csum = (uint8_t)((sum >> 8) ^ sum ^ 0x03);
 
 ### 2.3 示例
 
-SPIC `NET_INITIAL`（`payLoadLen=12`，`seqNo=3`，`flowControl=0`，`bContinue=0`，`type=0`）：
+SPIC `NET_INITIAL`（`payLoadLen=24`，`seqNo=3`，`flowControl=0`，`bContinue=0`，`type=0`）：
 
 ```text
-0C 30 00 3F | 53 50 49 43 02 04 0C 00 00 00 00 00
-^^^^^^^^^^^   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-4B SFDT 头    12B SPIC payload
+18 30 00 4B | 53 50 49 43 02 04 18 00 00 00 00 00 | 01 00 00 00 01 00 00 00 40 06 00 00
+^^^^^^^^^^^   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+4B SFDT 头    12B SPIC 头                            12B SpicNetInitialMsg_t body
 ```
 
 主机发送时后面填 `0xF0` 到 `txNum`；接收方向同样只按 `payLoadLen` 截断，忽略尾部字节。
@@ -425,32 +425,43 @@ NAT/usbCtrl 预置命令（步骤 5）：
 
 ### 6.2 NET_INITIAL 数据路径握手
 
-主机在 AT 初始化/拨号完成后发送 `NET_INITIAL`：
+主机在 AT 初始化/拨号完成后发送 `NET_INITIAL`，携带 12 字节 body：
 
 ```text
 类型：0x0402
-长度：0x000C（12 字节，仅头部，无 body）
+长度：0x0018（24 字节 = 12B SPIC 头 + 12B body）
 payload：
-53 50 49 43  02 04  0C 00  00 00 00 00
+53 50 49 43  02 04  18 00  00 00 00 00 | 01 00 00 00 | 01 00 00 00 | 40 06 00 00
+SPIC 头（12B）                           | sid=1       | majVer=1    | maxXferSize=1600
+                                         |             | minVer=0    |
 ```
+
+请求 body（`SpicNetInitialMsg_t`，小端）：
+
+| body 偏移 | 字段 | 说明 |
+|---:|---|---|
+| 0 | `sid` u32 | 会话 ID，由主机指定，例如 `1` |
+| 4 | `majVer` u16 | 主版本，由主机指定，例如 `1` |
+| 6 | `minVer` u16 | 次版本，由主机指定，例如 `0` |
+| 8 | `maxXferSize` u32 | 主机单次传输上限，例如 `1600` |
 
 EC718 返回 `NET_INITIAL_CMPLT`（`0x8402`），body 至少 20 字节：
 
 | body 偏移 | 字段 | 说明 |
 |---:|---|---|
-| 0 | `sid` u32 | 会话 ID |
+| 0 | `sid` u32 | 回显主机发送的 `sid` |
 | 4 | `status` u32 | **0 = 成功**，非 0 失败重试 |
-| 8 | `majVer` u16 | 主版本 |
-| 10 | `minVer` u16 | 次版本 |
-| 12 | `maxXferSize` u32 | 最大传输尺寸 |
+| 8 | `majVer` u16 | 回显主机发送的 `majVer` |
+| 10 | `minVer` u16 | 回显主机发送的 `minVer` |
+| 12 | `maxXferSize` u32 | EC718 实际最大传输尺寸 |
 | 16 | `maxPktsPerXfer` u16 | 每次最大包数 |
 | 18 | `pktAlignValue` u16 | 对齐值 |
 
 注意：
 
 - **只以 `status == 0` 判断握手成功**；
-- 从机也可能把窗口里的尾部填充字节回显到 body（可能是 `0xF0` 或随机值，例如 `sid=0xF0F0F0F0`），只要 `status==0` 即可；
-- 也可以由主机在 `NET_INITIAL` 后附加 12 字节 body 并把长度设为 `0x18`；
+- `sid`/`majVer`/`minVer` 是主机发送、EC718 回显的字段，主机应发送完整的 12 字节 body（`len=0x18`）；
+- `maxXferSize`/`maxPktsPerXfer`/`pktAlignValue` 以 EC718 在 `NET_INITIAL_CMPLT` 中返回的实际值为准；
 - 握手失败或超时按“重新发送 NET_INITIAL + 等 CMPLT”重试，空闲时循环重试，初始化阶段用总超时控制；
 - 数据路径状态由从机后续 `GEN_STATUS_IND` 上报驱动。
 
@@ -459,11 +470,7 @@ EC718 返回 `NET_INITIAL_CMPLT`（`0x8402`），body 至少 20 字节：
 | 消息 | 类型 | body 前 4 字节 | 说明 |
 |---|---:|---|---|
 | `GEN_STATUS_IND` | `0x8001` | `status` u32 | `0xF0000003` = WAN media 连接；`0xF0000004` = 断开；参考实现把非断开状态都按 link up 处理 |
-| `GEN_NOTIFICATION` | `0x0001` | `notif` u32 | `0x70000001` = FLOWCTL_ON；`0x70000002` = FLOWCTL_OFF |
 | `NET_RESET_CMPLT` | `0x8401` | `status` u32 | 网络复位完成，可记录/忽略 |
-| `NET_QUERY`/`CMPLT` | `0x0403`/`0x8403` | — | 预留/按需 |
-| `NET_SET`/`CMPLT` | `0x0404`/`0x8404` | — | 预留/按需 |
-| `NET_KEEPALIVE`/`CMPLT` | `0x0405`/`0x8405` | — | 预留/按需 |
 
 body 数据位于 payload 偏移 12 之后，不要和 SPIC 头里的 type/len 混淆。
 

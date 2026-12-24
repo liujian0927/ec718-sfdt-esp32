@@ -338,15 +338,12 @@ private:
 
     // SPIC protocol constants
     static constexpr uint32_t kSpicMagic32 = 0x43495053;
-    static constexpr uint16_t kSpicGenNotificationMsg = 0x0001;
     static constexpr uint16_t kSpicGenStatusIndMsg = 0x8001;
     static constexpr uint16_t kSpicNetResetCmplt = 0x8401;
     static constexpr uint16_t kSpicNetInitialMsg = 0x0402;
     static constexpr uint16_t kSpicNetInitialCmplt = 0x8402;
     static constexpr uint32_t kSpicStatusMediaConn = 0xf0000003;
     static constexpr uint32_t kSpicStatusMediaDisconn = 0xf0000004;
-    static constexpr uint32_t kSpicNotifFlowCtlOn = 0x70000001;
-    static constexpr uint32_t kSpicNotifFlowCtlOff = 0x70000002;
 
     // SFDT frame sizes
     static constexpr uint16_t kSfdtFrameMtu = 1600;          // includes 4B header

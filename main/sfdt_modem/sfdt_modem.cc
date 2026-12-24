@@ -1807,26 +1807,6 @@ void SfdtModem::HandleSpicMessage(const uint8_t* payload, uint16_t length) {
             break;
         }
 
-        case kSpicGenNotificationMsg: {
-            uint32_t notif = 0;
-            if (length >= 16) {
-                memcpy(&notif, body, 4);
-            }
-            if (notif == kSpicNotifFlowCtlOn) {
-                slave_flow_control_off_ = false;
-                if (uxQueueMessagesWaiting(tx_queue_) > 0) {
-                    if (transfer_task_) {
-                        xTaskNotifyGive(transfer_task_);
-                    }
-                }
-                ESP_LOGD(kTag, "SPIC notif: peer flow control ON");
-            } else if (notif == kSpicNotifFlowCtlOff) {
-                slave_flow_control_off_ = true;
-                ESP_LOGD(kTag, "SPIC notif: peer flow control OFF");
-            }
-            break;
-        }
-
         default:
             ESP_LOGI(kTag, " Ignore SPIC msg type 0x%04x len %d", type, msgLen);
             break;
@@ -1886,15 +1866,18 @@ exit_fail:
 esp_err_t SfdtModem::RunSpicHandshake() {
     SetNetworkEvent(SfdtModemEvent::Connecting);
 
-    // SPIC NET_INITIAL, header-only: 12-byte SPIC header and no body.
-    // `len` counts the 12-byte SPIC header. The slave echoes its (zero-length)
-    // body fields back in NET_INITIAL_CMPLT, but the handshake completes based
-    // on the status field regardless of the echoed values.
-    static constexpr uint8_t kNetInitialMsg[12] = {
+    // SPIC NET_INITIAL: 12-byte SPIC header + 12-byte SpicNetInitialMsg_t body
+    // (little-endian). The EC718 echoes sid/majVer/minVer back in
+    // NET_INITIAL_CMPLT and fills its own transfer limits.
+    static constexpr uint8_t kNetInitialMsg[24] = {
             0x53, 0x50, 0x49, 0x43,  // magic "SPIC"
             0x02, 0x04,              // type 0x0402 (NET_INITIAL)
-            0x0C, 0x00,              // length 12 = SPIC header only
-            0x00, 0x00, 0x00, 0x00   // reserved
+            0x18, 0x00,              // length 24 = 12B header + 12B body
+            0x00, 0x00, 0x00, 0x00,  // reserved
+            0x01, 0x00, 0x00, 0x00,  // sid = 1
+            0x01, 0x00,              // majVer = 1
+            0x00, 0x00,              // minVer = 0
+            0x40, 0x06, 0x00, 0x00   // maxXferSize = 1600 (0x640)
     };
 
     // A re-handshake (e.g. after AT+ECRST) starts from a clean transport state
@@ -1920,7 +1903,7 @@ esp_err_t SfdtModem::RunSpicHandshake() {
             ESP_LOGE(kTag, "Failed to send NET_INITIAL: %s", esp_err_to_name(ret));
         }
         retryCount++;
-        if ((retryCount % 5) == 1) {
+        if (retryCount > 1 && (retryCount % 5) == 1) {
             ESP_LOGI(kTag, "Handshake retry #%lu (elapsed %lu ms): No NET_INITIAL_CMPLT "
                             "from EC718 yet (slave still booting?)",
                      (unsigned long)retryCount, (unsigned long)elapsed);
