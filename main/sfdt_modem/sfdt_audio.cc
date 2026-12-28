@@ -360,6 +360,12 @@ void SfdtAudio::OnFrame(const uint8_t* payload, uint16_t len) {
         rx_bad_len_++;
         return;
     }
+    // If the subheader carries an explicit rate, the PCM length must match it.
+    if ((p0 == kRate16k && pcm_len != kPcm16k) ||
+        (p0 == kRate8k && pcm_len != kPcm8k)) {
+        rx_bad_len_++;
+        return;
+    }
 
     // Frame rate: trust the subheader, fall back to the frame length (the
     // EC718 may switch AMR-NB/AMR-WB without a preceding RATE frame).

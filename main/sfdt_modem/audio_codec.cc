@@ -688,6 +688,12 @@ bool AudioCodec::RenderPlaybackBlock(uint16_t hw, int frames_20ms,
         high_confirm_ = 0;
         fill_avg_q8_ = 0;
         corr_ppm_ = 0;
+        // A new ring generation / rate / hardware clock invalidates the old
+        // envelope: the next PCM must fade in, and the old post-consume
+        // count no longer applies. Keep play_last_sample_ for the one-shot
+        // fade-out in PlaybackBlock() when the ring is already dry.
+        play_needs_fade_in_ = true;
+        play_post_count_ = 0;
     }
 
     if (src_rate != kRate8k && src_rate != kRate16k) {
@@ -745,28 +751,21 @@ bool AudioCodec::RenderPlaybackBlock(uint16_t hw, int frames_20ms,
     const uint64_t total_q24 = static_cast<uint64_t>(frac_q24_) +
                                static_cast<uint64_t>(out_samples) * step_q24;
     const uint32_t consumed = static_cast<uint32_t>(total_q24 >> 24);
-    if (avail < consumed) {
-        if (apply_control) {
-            // Real underrun: output silence, drop back to prefill state.
-            pb_underrun_++;
-            pb_silence_++;
-            primed_ = false;
-            frac_q24_ = 0;
-            drift_dir_ = 0;
-            low_confirm_ = 0;
-            high_confirm_ = 0;
-            fill_avg_q8_ = 0;
-            corr_ppm_ = 0;
-        }
-        return false;
-    }
 
     uint32_t copy_n = 0;
     uint32_t post_count = 0;
     bool changed = false;
+    bool underrun = false;
     portENTER_CRITICAL(&ring_mux_);
-    if (ring_gen_ != gen || ring_rate_hz_ != src_rate || ring_count_ < consumed) {
+    if (ring_gen_ != gen || ring_rate_hz_ != src_rate) {
         changed = true;
+    } else if (ring_count_ < consumed) {
+        // Real underrun: discard any partial (< consumed) leftover so it
+        // cannot be prepended to the next PCM segment after a silence gap.
+        ring_w_ = 0;
+        ring_r_ = 0;
+        ring_count_ = 0;
+        underrun = true;
     } else {
         const uint32_t count_now = ring_count_;
         copy_n = count_now;
@@ -787,6 +786,22 @@ bool AudioCodec::RenderPlaybackBlock(uint16_t hw, int frames_20ms,
         post_count = ring_count_;
     }
     portEXIT_CRITICAL(&ring_mux_);
+    if (underrun) {
+        if (apply_control) {
+            // Real underrun: output silence, drop back to prefill state.
+            pb_underrun_++;
+            pb_silence_++;
+            primed_ = false;
+            frac_q24_ = 0;
+            drift_dir_ = 0;
+            low_confirm_ = 0;
+            high_confirm_ = 0;
+            fill_avg_q8_ = 0;
+            corr_ppm_ = 0;
+            play_post_count_ = 0;
+        }
+        return false;
+    }
     if (changed || copy_n == 0) {
         if (apply_control) {
             pb_silence_++;
