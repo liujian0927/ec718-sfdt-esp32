@@ -285,6 +285,11 @@ void SfdtAudio::OnFrame(const uint8_t* payload, uint16_t len) {
             RecordTrace(kTraceDlRate, p0);
         }
         if (p1 != ul_rate_) {
+            // Uplink (re)opened/closed or rate changed: drop any old-rate
+            // frames still waiting in the uplink ring.
+            if (txq_ != nullptr) {
+                xQueueReset(txq_);
+            }
             // Uplink (re)opened or closed: restart the spoken sample from its
             // first syllable so the peer hears "1 2 3" from the start.
             voice_pos_q16_ = 0;
